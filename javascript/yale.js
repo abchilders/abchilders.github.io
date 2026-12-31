@@ -11,6 +11,7 @@ const TONE_UTF_CODES =
 
 const TONE_CHARS = Object.keys(TONE_UTF_CODES); 
 let prev_contents = ""; 
+let last_tone = null;
 
 window.onload =
     function()
@@ -20,11 +21,42 @@ window.onload =
 		prev_contents = input_box.value; 
     };
 
+// Place the mark after the first vowel in the current run of letters.
+// Keep the original position for syllables without a vowel, such as "m".
+function tonePosition(text, start) {
+    // In "Ne2ihho2u", the i still belongs to the already marked vowel group.
+    // Skip that group's tail if there is another vowel to mark.
+    if (start > 0 && Object.values(TONE_UTF_CODES).includes(text[start - 1])) {
+        let tail = start;
+        while (tail < text.length && /[aeiou]/i.test(text[tail])) {
+            tail++;
+        }
+        if (/[aeiou]/i.test(text.slice(tail))) {
+            start = tail;
+        }
+    }
+
+    let position = text.length;
+    for (let i = text.length - 1; i >= start && /[a-z]/i.test(text[i]); i--) {
+        if (/[aeiou]/i.test(text[i])) {
+            position = i + 1;
+        }
+    }
+    return position;
+}
+
 // checks if a tone mark needs to be added and adds it if so 
 function checkToneNeeded() {
     // get textarea DOM object
     let element = document.getElementById("text_input");
     let contents = element.value; 
+    const entered_char_index = findDiffCharIndex(contents, prev_contents);
+
+    // A tone key also separates consecutive syllables, as in "Neih2hou2".
+    // Discard that boundary if the user edits earlier in the text.
+    if (last_tone && entered_char_index < last_tone.end) {
+        last_tone = null;
+    }
 
     // only need to check for entered tone character if a character was entered,
     // not deleted
@@ -32,45 +64,30 @@ function checkToneNeeded() {
         // save cursor position 
         let caret_position = element.selectionStart;
 
-        // figure out what the new character is + its position 
-        let entered_char_index = findDiffCharIndex(contents, prev_contents); 
-        let entered_char = contents[entered_char_index]; 
+        const entered_char = contents[entered_char_index];
 
-        // if the last character entered was one of the tone numbers/chars, 
-        // replace it with its corresponding HTML character 
-        if (TONE_CHARS.find(char => char === entered_char)) {
-            // special rule #1: 
-            // if you press -, /, or \ twice in a row it should replace the tone mark 
-            // on the previous character with the actual char
-            if ((contents.length > 1) && (contents[entered_char_index-1] === TONE_UTF_CODES[entered_char])) {
-                element.value = contents.substring(0, entered_char_index - 1) + contents.substring(entered_char_index); 
-
-                // reset cursor position to where it was -1 to compensate for char replacement
-                element.selectionStart = caret_position - 1; 
-                element.selectionEnd = caret_position - 1; 
+        if (TONE_CHARS.includes(entered_char)) {
+            const mark = TONE_UTF_CODES[entered_char];
+            // A second press escapes the mark, even if it moved away from the caret.
+            const repeated = last_tone && last_tone.end === entered_char_index;
+            const mark_index = repeated ? last_tone.index : entered_char_index - 1;
+            if (contents[mark_index] === mark) {
+                element.value = contents.slice(0, mark_index) + contents.slice(mark_index + 1);
+                caret_position--;
+                // Remember where to restore the mark on a third press.
+                last_tone = { index: mark_index, end: entered_char_index };
+            } else {
+                // A third press keeps the literal character as well as the tone.
+                const escaped = contents[entered_char_index - 1] === entered_char;
+                const before = contents.slice(0, escaped ? entered_char_index - 1 : entered_char_index);
+                const index = escaped && repeated ? mark_index
+                    : tonePosition(before, last_tone ? last_tone.end : 0);
+                element.value = before.slice(0, index) + mark + before.slice(index)
+                    + contents.slice(escaped ? entered_char_index : entered_char_index + 1);
+                last_tone = escaped ? null : { index, end: entered_char_index + 1 };
             }
-
-            // special rule #2: 
-            // pressing -, /, or \ three times in a row means you get both the 
-            // tone mark AND the escaped character
-            else if((contents.length > 1) && (contents[entered_char_index-1] === entered_char)) {
-                // tone mark is inserted 2 indices before the entered char, and one of the normal chars is erased 
-                element.value = contents.substring(0, entered_char_index - 1) + TONE_UTF_CODES[entered_char] +contents.substring(entered_char_index); 
-
-                // reset cursor position 
-                element.selectionStart = caret_position; 
-                element.selectionEnd = caret_position; 
-            }
-
-            // normal case - replace the entered char with its tone mark
-            else {
-                element.value = contents.substring(0, entered_char_index) + TONE_UTF_CODES[entered_char] + contents.substring(entered_char_index + 1);
-
-                // cursor position will have reset, so I'll put cursor position back where it was before :) 
-                element.selectionStart = caret_position; 
-                element.selectionEnd = caret_position; 
-            }
-        } 
+            element.setSelectionRange(caret_position, caret_position);
+        }
     }
 
     prev_contents = element.value; 
